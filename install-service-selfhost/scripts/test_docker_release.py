@@ -58,6 +58,19 @@ class PolicyTest(unittest.TestCase):
                 with self.subTest(extra=extra),self.assertRaises(ValueError):
                     release.commands(path)
 
+    def test_optional_isa_used_does_not_raise_required_cpu_baseline(self):
+        used = 'x86 ISA used: x86-64-baseline, x86-64-v2, x86-64-v3, x86-64-v4'
+        for notes in [used, 'x86 ISA needed: x86-64-baseline\n' + used,
+                      'x86 ISA needed: x86-64-baseline, ' + used]:
+            with self.subTest(notes=notes):
+                self.inspect(notes=notes)
+        for required in ['x86-64-v2', 'x86-64-v3', 'x86-64-v4',
+                         'x86-64-v5', 'AVX', 'SSE4', '']:
+            for separator in ['\n', ', ']:
+                notes = used + separator + 'x86 ISA needed: ' + required
+                with self.subTest(notes=notes), self.assertRaises(ValueError):
+                    self.inspect(notes=notes)
+
     def test_bad_vcpkg_checksum_is_rejected_before_execution(self):
         text=(ROOT/'scripts/build-ubuntu-docker.sh').read_text()
         function=text[text.index('validate_vcpkg_tool() {'):text.index('\nif validate_vcpkg_tool')]

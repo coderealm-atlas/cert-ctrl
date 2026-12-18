@@ -45,8 +45,15 @@ def elf(binary, platform):
     dynamic = run('readelf', '-dW', str(binary))
     versions = run('readelf', '--version-info', str(binary))
     notes = run('readelf', '-nW', str(binary))
-    if re.search(r'x86-64-v[234]|ISA needed:.*(?:AVX|SSE4)', notes, re.I):
-        raise ValueError('ELF declares a CPU requirement above x86-64 baseline')
+    # USED may describe optional CPUID-dispatched implementations (e.g. OpenSSL).
+    # Only NEEDED declares a minimum hardware requirement. With readelf -W,
+    # several properties can share one line, so stop at the next property label.
+    requirements = re.findall(
+        r'x86 ISA needed:\s*(.*?)(?=,\s*x86 [A-Za-z0-9_ ]+:|\n|$)', notes, re.I)
+    for requirement in requirements:
+        if any(level.strip().lower() != 'x86-64-baseline'
+               for level in requirement.split(',')):
+            raise ValueError('ELF declares a CPU requirement above x86-64 baseline')
     if re.search(r'\((?:RPATH|RUNPATH)\)', dynamic):
         raise ValueError('release must not carry RPATH/RUNPATH')
     needed = re.findall(r'\(NEEDED\).*\[([^]]+)\]', dynamic)
