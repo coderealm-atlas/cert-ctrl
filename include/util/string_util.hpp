@@ -487,7 +487,8 @@ inline int64_t now_in_seconds() {
 inline int64_t iso8601_to_seconds(const std::string& iso8601) {
   std::istringstream ss(iso8601);
   std::chrono::system_clock::time_point tp;
-  ss >> date::parse("%FT%TZ", tp);
+  // Qualify the parser to avoid ADL ambiguity with C++20 chrono::from_stream.
+  date::from_stream(ss, "%FT%TZ", tp);
   return std::chrono::duration_cast<std::chrono::seconds>(tp.time_since_epoch())
       .count();
 }

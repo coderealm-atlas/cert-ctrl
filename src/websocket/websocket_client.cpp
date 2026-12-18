@@ -1368,6 +1368,10 @@ WebsocketClient::WebsocketClient(
             install_config_manager_, output_));
 
     signal_dispatcher_->register_handler(
+        std::make_shared<certctrl::signal_handlers::CertWrapReadyHandler>(
+            install_config_manager_, output_));
+
+    signal_dispatcher_->register_handler(
         std::make_shared<certctrl::signal_handlers::CertUnassignedHandler>(
             install_config_manager_, output_));
 

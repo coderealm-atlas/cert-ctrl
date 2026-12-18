@@ -129,8 +129,10 @@ Update signals are dispatched through a synchronous dispatcher/handler pipeline.
   - `auto_apply_config` is local-only state stored in `application.local.json`; remote `config.updated` handling must not change it.
   - Manual `cert-ctrl install-config apply` now pulls the latest server plan, re-opens the local grace window, pins the current `after_update_script` hash into `application.local.json`, and then applies actions.
 
-- `cert.updated`
+- `cert.updated` and `cert.wrap_ready`
   - Invalidates the cached materials for that cert id and re-materializes so hosts see rotations promptly.
+  - Both WebSocket and polling delivery await installation before invoking the post-update script. A standalone `cert.wrap_ready` is sufficient; it no longer runs a script as an unhandled event before copying materials.
+  - A failed copy or post-update script leaves the signal unprocessed and returns failure to the transport; retrying the same signal can complete deployment. Reload scripts must be safe to repeat.
   - If the backend returns `409 WRAP_PENDING`, the agent logs and waits for a later `cert.updated`.
 
 - `cert.unassigned`

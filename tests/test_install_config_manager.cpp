@@ -30,6 +30,8 @@
 #include "data/data_shape.hpp"
 #include "data/install_config_dto.hpp"
 #include "handlers/install_config_manager.hpp"
+#include "handlers/signal_dispatcher.hpp"
+#include "handlers/signal_handlers/cert_updated_handler.hpp"
 #include "http_client_manager.hpp"
 #include "include/awaitable_test_helper.hpp"
 #include "include/install_manager_harness.hpp"
@@ -876,6 +878,107 @@ TEST_F(InstallConfigManagerFixture,
   EXPECT_FALSE(std::filesystem::exists(dest_path));
 
   std::filesystem::remove_all(runtime_dir);
+}
+
+TEST_F(InstallConfigManagerFixture,
+       WrapReadyDeploysBeforeHookAndRetriesFailedReload) {
+#ifdef _WIN32
+  GTEST_SKIP() << "This regression executes a POSIX post-deploy hook";
+#endif
+  auto config_dir = make_temp_runtime_dir();
+  auto runtime_dir = make_temp_runtime_dir();
+  const auto dest = runtime_dir / "deploy" / "active.pem";
+  const auto marker = runtime_dir / "hook-observed.txt";
+  const auto allow_reload = runtime_dir / "allow-reload";
+  dto::DeviceInstallConfigDto config{};
+  config.version = 1;
+  dto::InstallItem item{};
+  item.id = "copy-ready-cert";
+  item.type = "copy";
+  item.ob_type = "cert";
+  item.ob_id = 59;
+  item.from = std::vector<std::string>{"fullchain.pem"};
+  item.to = std::vector<std::string>{dest.string()};
+  config.installs.push_back(item);
+  config.after_update_script = fmt::format(
+      "@@@BEGIN posix.sh\nset -eu\n"
+      "grep -q 'BEGIN CERTIFICATE' '{}'\n"
+      "printf '%s\\n' \"$1\" >> '{}'\n"
+      "test -f '{}'\n@@@END\n", dest.string(), marker.string(),
+      allow_reload.string());
+  createHarness(config_dir, runtime_dir,
+                std::make_unique<MockInstallConfigFetcher>(config),
+                std::make_unique<MockerResourceFetcher>(""),
+                std::make_unique<MockAccessTokenLoaderFixed>(std::nullopt));
+  auto mgr = std::shared_ptr<certctrl::InstallConfigManager>(
+      &harness_->install_manager(), [](auto *) {});
+  auto hook = [mgr](const ::data::DeviceUpdateSignal &signal)
+      -> asio::awaitable<monad::MyResult<void>> {
+    co_return co_await mgr->maybe_run_after_update_script_for_signal(signal);
+  };
+  certctrl::SignalDispatcher dispatcher(config_dir, nullptr, hook);
+  dispatcher.register_handler(
+      std::make_shared<certctrl::signal_handlers::CertWrapReadyHandler>(
+          mgr, harness_->output()));
+  json::value payload = json::object{
+      {"type", "cert.wrap_ready"}, {"ts_ms", 123456},
+      {"ref", json::object{{"cert_id", 59}}}};
+  const auto signal = json::value_to<::data::DeviceUpdateSignal>(payload);
+  write_file(dest, "OLD CERTIFICATE\n");
+  auto first = testinfra::run_result_awaitable(
+      dispatcher.dispatch_awaitable(signal));
+  EXPECT_TRUE(first.is_err());
+  ASSERT_TRUE(std::filesystem::exists(marker));
+  EXPECT_EQ(read_file(marker), "cert.wrap_ready\n");
+  EXPECT_NE(read_file(dest).find("BEGIN CERTIFICATE"), std::string::npos);
+  EXPECT_EQ(dispatcher.processed_count(), 0U);
+
+  write_file(allow_reload, "ready\n");
+  auto retry = testinfra::run_result_awaitable(
+      dispatcher.dispatch_awaitable(signal));
+  ASSERT_TRUE(retry.is_ok()) << retry.error();
+  EXPECT_EQ(dispatcher.processed_count(), 1U);
+  EXPECT_EQ(read_file(marker), "cert.wrap_ready\ncert.wrap_ready\n");
+}
+
+TEST_F(InstallConfigManagerFixture, WrapReadyFailedCopyDoesNotRunHook) {
+  auto config_dir = make_temp_runtime_dir();
+  auto runtime_dir = make_temp_runtime_dir();
+  dto::DeviceInstallConfigDto config{};
+  config.version = 1;
+  dto::InstallItem item{};
+  item.id = "missing-material";
+  item.type = "copy";
+  item.ob_type = "cert";
+  item.ob_id = 59;
+  item.from = std::vector<std::string>{"missing.pem"};
+  item.to = std::vector<std::string>{(runtime_dir / "active.pem").string()};
+  config.installs.push_back(item);
+  createHarness(config_dir, runtime_dir,
+                std::make_unique<MockInstallConfigFetcher>(config),
+                std::make_unique<MockerResourceFetcher>(""),
+                std::make_unique<MockAccessTokenLoaderFixed>(std::nullopt));
+  auto mgr = std::shared_ptr<certctrl::InstallConfigManager>(
+      &harness_->install_manager(), [](auto *) {});
+  int hooks = 0;
+  auto hook = [&](const ::data::DeviceUpdateSignal &)
+      -> asio::awaitable<monad::MyResult<void>> {
+    ++hooks;
+    co_return monad::MyResult<void>::Ok();
+  };
+  certctrl::SignalDispatcher dispatcher(config_dir, nullptr, hook);
+  dispatcher.register_handler(
+      std::make_shared<certctrl::signal_handlers::CertWrapReadyHandler>(
+          mgr, harness_->output()));
+  json::value payload = json::object{
+      {"type", "cert.wrap_ready"}, {"ts_ms", 123456},
+      {"ref", json::object{{"cert_id", 59}}}};
+  const auto signal = json::value_to<::data::DeviceUpdateSignal>(payload);
+  auto result = testinfra::run_result_awaitable(
+      dispatcher.dispatch_awaitable(signal));
+  EXPECT_TRUE(result.is_err());
+  EXPECT_EQ(hooks, 0);
+  EXPECT_EQ(dispatcher.processed_count(), 0U);
 }
 
 TEST_F(InstallConfigManagerFixture, CopyActionsAggregateFailures) {

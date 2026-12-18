@@ -121,7 +121,12 @@ public:
       // Unknown signal type - log and ignore (forward compatibility)
       BOOST_LOG_SEV(lg_, boost::log::trivial::warning)
           << "Unknown signal type: " << signal.type << " (ignored)";
-      co_await run_post_success_hook(signal);
+      auto hook_result = co_await run_post_success_hook(signal);
+      if (hook_result.is_err()) {
+        finish_claim(signal_id, hook_result, false);
+        claim.completed = true;
+        co_return hook_result;
+      }
       finish_claim(signal_id, monad::MyResult<void>::Ok(), true);
       claim.completed = true;
       co_return monad::MyResult<void>::Ok();
@@ -158,7 +163,12 @@ public:
       co_return result;
     }
 
-    co_await run_post_success_hook(signal);
+    auto hook_result = co_await run_post_success_hook(signal);
+    if (hook_result.is_err()) {
+      finish_claim(signal_id, hook_result, false);
+      claim.completed = true;
+      co_return hook_result;
+    }
     finish_claim(signal_id, monad::MyResult<void>::Ok(), true);
     claim.completed = true;
     BOOST_LOG_SEV(lg_, boost::log::trivial::info)
@@ -229,10 +239,10 @@ private:
     }
   }
 
-  boost::asio::awaitable<void>
+  boost::asio::awaitable<monad::MyResult<void>>
   run_post_success_hook(const ::data::DeviceUpdateSignal &signal) {
     if (!post_success_hook_) {
-      co_return;
+      co_return monad::MyResult<void>::Ok();
     }
 
     try {
@@ -242,13 +252,20 @@ private:
             << "Post-success hook failed for type=" << signal.type
             << " error=" << result.error().what;
       }
+      co_return result;
     } catch (const std::exception &ex) {
       BOOST_LOG_SEV(lg_, boost::log::trivial::warning)
           << "Post-success hook threw for type=" << signal.type
           << " error=" << ex.what();
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT,
+          std::string("Post-success hook failed: ") + ex.what()));
     } catch (...) {
       BOOST_LOG_SEV(lg_, boost::log::trivial::warning)
           << "Post-success hook threw for type=" << signal.type;
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT,
+          "Post-success hook failed with an unknown exception"));
     }
   }
 

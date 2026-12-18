@@ -33,10 +33,18 @@ public:
           << "CertUpdatedHandler missing InstallConfigManager; skipping signal";
       co_return monad::MyResult<void>::Ok();
     }
-    BOOST_LOG_SEV(lg, trivial::info) << "Handling cert.updated signal: "
-                                     << boost::json::serialize(signal.ref);
+    BOOST_LOG_SEV(lg, trivial::info) << "Handling " << signal.type << " signal: "
+                                   << boost::json::serialize(signal.ref);
     co_return co_await config_manager_->apply_copy_actions_for_signal(signal);
   }
+};
+
+// Wrap readiness is actionable on its own: do not run the post-update hook
+// before the newly available certificate materials have been installed.
+class CertWrapReadyHandler final : public CertUpdatedHandler {
+public:
+  using CertUpdatedHandler::CertUpdatedHandler;
+  std::string signal_type() const override { return "cert.wrap_ready"; }
 };
 
 } // namespace signal_handlers

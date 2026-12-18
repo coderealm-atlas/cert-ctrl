@@ -6,6 +6,17 @@
 
 namespace json = boost::json;
 
+TEST(DeviceUpdateSignals, ParsesWrapReadyAsCertificateMaterialUpdate) {
+  json::value payload = json::object{
+      {"type", "cert.wrap_ready"}, {"ts_ms", 123456},
+      {"ref", json::object{{"cert_id", 59}, {"wrap_alg", "x25519"}}}};
+  auto signal = json::value_to<data::DeviceUpdateSignal>(payload);
+  EXPECT_EQ(signal.type, "cert.wrap_ready");
+  auto typed = data::get_cert_updated(signal);
+  ASSERT_TRUE(typed.has_value());
+  EXPECT_EQ(typed->cert_id, 59);
+}
+
 TEST(DeviceUpdateSignals, ParsesCaUnassignedReference) {
   json::object payload;
   payload["type"] = "ca.unassigned";

@@ -160,7 +160,7 @@ struct DeviceUpdateSignal {
           }
         }
         s.typed_ref = r;
-      } else if (s.type == "cert.updated") {
+      } else if (s.type == "cert.updated" || s.type == "cert.wrap_ready") {
         CertUpdatedRef r{};
         if (auto *cid = s.ref.if_contains("cert_id")) {
           r.cert_id = json::value_to<int64_t>(*cid);

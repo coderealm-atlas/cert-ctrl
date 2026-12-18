@@ -132,6 +132,45 @@ TEST(SignalDispatcherTest, FailedSignalCanBeRetried) {
   EXPECT_EQ(dispatcher.processed_count(), 1U);
 }
 
+TEST(SignalDispatcherTest, FailedPostUpdateHookDoesNotAcknowledgeSignal) {
+  TempDirectory temp;
+  auto handler = std::make_shared<ControlledSignalHandler>();
+  int hook_calls = 0;
+  auto hook = [&](const ::data::DeviceUpdateSignal &)
+      -> asio::awaitable<monad::MyResult<void>> {
+    EXPECT_EQ(handler->calls(), hook_calls + 1);
+    if (++hook_calls == 1) {
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT, "reload failed"));
+    }
+    co_return monad::MyResult<void>::Ok();
+  };
+  certctrl::SignalDispatcher dispatcher(temp.path(), nullptr, hook);
+  dispatcher.register_handler(handler);
+  const auto signal = make_signal();
+  EXPECT_TRUE(testinfra::run_result_awaitable<void>(
+                  dispatcher.dispatch_awaitable(signal)).is_err());
+  EXPECT_EQ(dispatcher.processed_count(), 0U);
+  EXPECT_TRUE(testinfra::run_result_awaitable<void>(
+                  dispatcher.dispatch_awaitable(signal)).is_ok());
+  EXPECT_EQ(dispatcher.processed_count(), 1U);
+  EXPECT_EQ(hook_calls, 2);
+}
+
+TEST(SignalDispatcherTest, ThrowingPostUpdateHookRemainsRetryable) {
+  TempDirectory temp;
+  auto hook = [](const ::data::DeviceUpdateSignal &)
+      -> asio::awaitable<monad::MyResult<void>> {
+    throw std::runtime_error("reload threw");
+    co_return monad::MyResult<void>::Ok();
+  };
+  certctrl::SignalDispatcher dispatcher(temp.path(), nullptr, hook);
+  dispatcher.register_handler(std::make_shared<ControlledSignalHandler>());
+  EXPECT_TRUE(testinfra::run_result_awaitable<void>(
+                  dispatcher.dispatch_awaitable(make_signal())).is_err());
+  EXPECT_EQ(dispatcher.processed_count(), 0U);
+}
+
 TEST(SignalDispatcherTest, ConcurrentFailureIsSharedAndRemainsRetryable) {
   TempDirectory temp;
   certctrl::SignalDispatcher dispatcher(temp.path());

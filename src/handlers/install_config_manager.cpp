@@ -205,7 +205,7 @@ resolve_after_update_script_env(
   };
 
   std::optional<std::int64_t> cert_id;
-  if (signal.type == "cert.updated") {
+  if (signal.type == "cert.updated" || signal.type == "cert.wrap_ready") {
     if (auto typed = ::data::get_cert_updated(signal)) {
       cert_id = typed->cert_id;
     }
@@ -1893,7 +1893,13 @@ InstallConfigManager::apply_copy_actions_for_signal(
     co_return co_await apply_copy_actions(*config, std::nullopt, std::nullopt);
   }
 
-  if (signal.type == "cert.updated") {
+  if (signal.type == "cert.updated" || signal.type == "cert.wrap_ready") {
+    auto cert_ref = ::data::get_cert_updated(signal);
+    if (!cert_ref || cert_ref->cert_id <= 0) {
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT,
+          signal.type + " requires a positive cert_id"));
+    }
     if (auto typed = ::data::get_cert_updated(signal)) {
       const auto cert_id = typed->cert_id;
       invalidate_resource_cache("cert", cert_id);
@@ -1906,11 +1912,11 @@ InstallConfigManager::apply_copy_actions_for_signal(
       if (!scan.actionable()) {
         if (!scan.has_matching_items) {
           BOOST_LOG_SEV(lg, trivial::info)
-              << "cert.updated for cert " << cert_id
+              << signal.type << " for cert " << cert_id
               << " ignored: no install items reference this cert";
         } else {
           BOOST_LOG_SEV(lg, trivial::info)
-              << "cert.updated for cert " << cert_id
+              << signal.type << " for cert " << cert_id
               << " ignored: install items lack destinations or commands";
         }
         co_return monad::MyResult<void>::Ok();
@@ -1918,7 +1924,7 @@ InstallConfigManager::apply_copy_actions_for_signal(
 
       BOOST_LOG_SEV(lg, trivial::info)
           << "Applying install config items for cert " << cert_id
-          << " due to cert.updated signal";
+          << " due to " << signal.type << " signal";
       co_return co_await apply_copy_actions(*config, std::string("cert"),
                                             cert_id);
     }
@@ -2065,7 +2071,9 @@ InstallConfigManager::maybe_run_after_update_script_for_signal(
                                                       script_content)) {
       BOOST_LOG_SEV(lg, trivial::warning)
           << "after_update_script persist failed: " << *err;
-      co_return monad::MyResult<void>::Ok();
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT,
+          "after_update_script persist failed: " + *err));
     }
 
     const auto script_env =
@@ -2106,7 +2114,9 @@ InstallConfigManager::maybe_run_after_update_script_for_signal(
       BOOST_LOG_SEV(lg, trivial::warning)
           << "after_update_script execution failed for type=" << signal.type
           << " variant=" << variant_name << " error=" << *err;
-      co_return monad::MyResult<void>::Ok();
+      co_return monad::MyResult<void>::Err(monad::make_error(
+          my_errors::GENERAL::UNEXPECTED_RESULT,
+          "after_update_script execution failed: " + *err));
     }
 
     BOOST_LOG_SEV(lg, trivial::info)
@@ -2116,7 +2126,9 @@ InstallConfigManager::maybe_run_after_update_script_for_signal(
   } catch (const std::exception &ex) {
     BOOST_LOG_SEV(lg, trivial::warning)
         << "after_update_script unexpected error: " << ex.what();
-    co_return monad::MyResult<void>::Ok();
+    co_return monad::MyResult<void>::Err(monad::make_error(
+        my_errors::GENERAL::UNEXPECTED_RESULT,
+        std::string("after_update_script unexpected error: ") + ex.what()));
   }
 }
 

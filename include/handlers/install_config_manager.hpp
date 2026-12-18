@@ -89,11 +89,12 @@ public:
   boost::asio::awaitable<monad::MyResult<void>>
   apply_copy_actions_for_signal(const ::data::DeviceUpdateSignal &signal);
 
-  // Best-effort execution of the centrally-managed after_update_script.
+  // Execute the centrally-managed after_update_script after deployment.
+  // Persistence/execution failures propagate so the signal remains retryable.
   // - Controlled by application config allowlist: events_trigger_script.
   // - auto_apply_config gates plan/config update events, but is bypassed for
   //   cert/CA material events.
-  // - Failures only log; never fail the caller.
+  // - Disabled/untrusted scripts are skipped according to local policy.
   boost::asio::awaitable<monad::MyResult<void>>
   maybe_run_after_update_script_for_signal(
       const ::data::DeviceUpdateSignal &signal,
